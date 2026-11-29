@@ -24,7 +24,7 @@ static int mono, tone = 1;
 static const char *const home_labels[] = {
     "Soft Film", "Vivid Color", "Amber Film", "Grainy B&W", "View Photos", "Game"
 };
-static volatile int shooting, cancel_shot;
+static volatile int shooting, cancel_shot, manual_shoot_control;
 
 enum page { HOME, COVER, INFO_COVER, FRAMES, DEVELOPING, RESULT, GALLERY, DELETE_PRINT, FAILED, GAME };
 
@@ -623,7 +623,7 @@ static void draw(unsigned progress)
             arrow(29,199,14,1,-1,UI_CYAN);
             arrow(689,199,14,1,1,UI_CYAN);
             key_action(24,KEY_HORIZONTAL,"Browse");
-            key_action(252,KEY_SET,"Live View");
+            key_action(252,KEY_SET,"Shoot");
             key_action(480,KEY_PLAY,"Home");
             for (int slot = 0; slot < 3; ++slot) {
                 int i = frame / 3 * 3 + slot;
@@ -647,6 +647,7 @@ static void draw(unsigned progress)
                 text(FONT_MED, x - 4, 295, cr_frames[i].name);
             }
             text(FONT_MED, 58, 363, frame_hint ? frame_hint : home_labels[selection]);
+            if (!frame_hint) text(FONT_SMALL, 58, 395, "Press SET, then shutter or Live View.");
             break;
         case DEVELOPING:
             heading("Making your print", (icu_uilock & UILOCK_SHUTTER) ?
@@ -1074,6 +1075,8 @@ int canoroid_handle_key(int button)
     if (page == DEVELOPING && (button == BGMT_PRESS_HALFSHUTTER ||
                                button == BGMT_PRESS_FULLSHUTTER)) return 0;
     if (shooting) {
+        if (button == BGMT_LV || button == BGMT_PRESS_HALFSHUTTER || button == BGMT_PRESS_FULLSHUTTER)
+            manual_shoot_control = 1;
         if (button == BGMT_TRASH) {
             cancel_shot = 1;
             open_requested = 1;
@@ -1299,8 +1302,6 @@ static void show_raw_hint(void)
     frame_hint = "RAW only. MENU: select JPEG or RAW+JPEG";
 }
 
-static int enter_still_menu(void);
-
 static void shoot_with_frame(void)
 {
     frame_hint = NULL;
@@ -1327,53 +1328,19 @@ static void shoot_with_frame(void)
     awaiting_display = 0;
     active = 0;
     cancel_shot = 0;
+    manual_shoot_control = 0;
+    int before = card->file_number;
+    int review_was_active = QR_MODE;
     shooting = 1;
     BMP_LOCK(bmp_fill(COLOR_EMPTY, 0, 0, 720, 480); photo_palette(0);)
     canon_gui_enable_front_buffer(1);
     SetGUIRequestMode(0);
-    /* Canon can report mode zero before the shooting dialog accepts keys.
-     * Give it the same settling time used by ML's force_liveview(), while
-     * remaining cancellable. Never toggle an already-starting Live View. */
-    unsigned settled = 0;
-    for (int i = 0; i < 100 && !lv && !cancel_shot && !ml_shutdown_requested; i++) {
-        if (!CURRENT_GUI_MODE && !get_halfshutter_pressed())
-            settled++;
-        else
-            settled = 0;
-        /* fake_simple_button drops Canon keys while these locks are set. */
-        if (settled > 25 && !(icu_uilock & (0xffff & ~UILOCK_SHUTTER))) {
-            fake_simple_button(BGMT_LV);
-            break;
-        }
-        msleep(40);
-    }
-    for (int i = 0; i < 100 && !cancel_shot && !ml_shutdown_requested; i++) {
-        if (lv && (!CURRENT_GUI_MODE || liveview_display_idle())) break;
-        msleep(40);
-    }
-    if ((!lv || (CURRENT_GUI_MODE && !liveview_display_idle())) && !cancel_shot && !ml_shutdown_requested) {
-        /* FRAMES needs a Canon menu dialog to receive SET and arrow keys.
-         * Retaining the shooting screen here let Canon paint over the menu. */
-        opening = 1;
-        shooting = 0;
-        page = FRAMES;
-        frame_hint = "Check Canon Live View setting. SET: retry";
-        key_read = key_write;
-        if (enter_still_menu()) {
-            canon_gui_disable_front_buffer();
-            bmp_on();
-            active = 1;
-        } else {
-            leave_requested = 1;
-        }
-        opening = 0;
-        return;
-    }
-    /* Arm after the Live View transition. A lingering Quick Review or
-     * the initial delivery of Canon's file counter is not a new exposure. */
-    rail_buffer=NULL;
-    int before = card->file_number;
-    int review_was_active = QR_MODE;
+    /* Arm from the moment Canon regains the display. The optical finder
+     * and a manually started Live View use the same JPEG capture path. */
+    rail_buffer = NULL;
+    unsigned settled_ticks = 0;
+    unsigned handoff_started = get_ms_clock();
+    int auto_lv_pending = !lv;
     unsigned poll = 0;
     int saw_capture = 0;
     while (!cancel_shot && !ml_shutdown_requested) {
@@ -1396,6 +1363,19 @@ static void shoot_with_frame(void)
                 snprintf(source_path, sizeof(source_path), "%s", found.path);
                 saw_capture = 1;
                 break;
+            }
+        }
+        if (auto_lv_pending) {
+            if (lv || manual_shoot_control || review_now ||
+                (unsigned)get_ms_clock() - handoff_started >= 4000) {
+                auto_lv_pending = 0;
+            } else {
+                if (CURRENT_GUI_MODE || get_halfshutter_pressed()) settled_ticks = 0;
+                else settled_ticks++;
+                if (settled_ticks >= 18 && !(icu_uilock & (0xffff & ~UILOCK_SHUTTER))) {
+                    auto_lv_pending = 0;
+                    fake_simple_button(BGMT_LV);
+                }
             }
         }
         if (lv && liveview_display_idle() && lv_dispsize == 1) guide();

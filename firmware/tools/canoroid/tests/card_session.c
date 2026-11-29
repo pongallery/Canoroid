@@ -214,7 +214,7 @@ static int camera_format(char *buf, size_t size, const char *fmt, ...)
 #include "../../../src/canoroid/camera.c"
 #undef snprintf
 
-static int raw_capture;
+static int raw_capture, cancel_without_lv;
 static int fresh_boot, step, restarted, shutter_ticks, total_ticks;
 static jmp_buf finished;
 static void press(int button) {assert(canoroid_handle_key(button)==0);}
@@ -241,13 +241,18 @@ static void msleep(int ms)
         assert(!canoroid_handle_key(BGMT_PRESS_HALFSHUTTER));
     }
     if (page==RESULT && ms==40) assert(icu_uilock==8);
+    if (cancel_without_lv && shooting && ms==60 && sim_ms>5200) {
+        assert(!lv && lv_attempts==1);
+        assert(!canoroid_handle_key(BGMT_TRASH));
+        return;
+    }
     if (raw_capture && shooting && ms==60) {
         pic_quality=0x4060000;
         card.file_number++;
         qr=1;
         return;
     }
-    if (shooting && ms==40 && !lv && !refuse_lv) icu_uilock=0;
+    if (shooting && ms==60 && !lv) icu_uilock=0;
     sim_ms += ms;
     if (++total_ticks == 2500) { fprintf(stderr, "Timeout step %d page %d active %d gui %d/%d shot %d now %u hash %u/%u frame %u\n",step,page,active,current_mode,gui_mode,shooting,sim_ms,screen_signature(front),last_signature,presents); abort(); }
     static unsigned idle_ticks, cover_start;
@@ -297,8 +302,14 @@ static void msleep(int ms)
         press(BGMT_PRESS_DOWN); /* Arrives before the mode request lands. */
         return;
     }
-    if (shooting && ms==60 && ++shutter_ticks==4) {
+    if (!restarted && step==8 && shooting && ms==60 && shutter_ticks==1) {
+        assert(canoroid_handle_key(BGMT_LV)==1);
+        lv=1; /* The camera responds to its physical Live View key. */
+    }
+    if (shooting && ms==60 && ++shutter_ticks==100) {
+        if (!restarted && step==8) assert(lv && manual_shoot_control);
         icu_uilock=8; /* A separate Canon lock exists when the exposure ends. */
+        if (!restarted && step==2) assert(refuse_lv && !lv && lv_attempts==1);
         char src[80];
         snprintf(src,sizeof(src),"B:/DCIM/100CANON/IMG_%04d.JPG",card.file_number+1);
         assert(rename("staged.JPG",src)==0);
@@ -350,7 +361,7 @@ static void msleep(int ms)
     }
     switch (step++) {
     case 0: assert(idle_ticks==100 && page==HOME); handle_key(BGMT_PRESS_DOWN); handle_key(BGMT_PRESS_DOWN); press(BGMT_PRESS_SET); break;
-    case 1: assert(page==FRAMES && tone==3); press(BGMT_PRESS_SET); break;
+    case 1: assert(page==FRAMES && tone==3); refuse_lv=1; press(BGMT_PRESS_SET); break;
     case 2: assert(has_capture_date && !strcmp(photo_date,"2024:02:29 19:45:16"));
             uint32_t expected_size;
             assert(!FIO_GetFileSize("DCIM/CANOROID/100_0101.JPG",&expected_size) && expected_size==print_bytes);
@@ -364,7 +375,7 @@ static void msleep(int ms)
     case 6: if (open_requested || page==HOME) {step--; break;}
             assert(!lv && mono && page==FRAMES && display_available()); press(BGMT_PRESS_RIGHT); break;
     case 7: assert(frame==1 && !rename("second.JPG","staged.JPG"));
-            refuse_lock=1; shutter_ticks=0; unavailable_dcim=1; press(BGMT_PRESS_SET); break;
+            refuse_lv=0; refuse_lock=1; shutter_ticks=0; unavailable_dcim=1; press(BGMT_PRESS_SET); break;
     case 8: assert(page==RESULT && colour_pixels()==0 && photo_index==3 && photo_total==3 && !strcmp(print_name,"100_0102.JPG"));
             handle_key(BGMT_PRESS_RIGHT);
             draw(100);
@@ -434,14 +445,12 @@ int main(int argc,char **argv)
     assert(!raw_only());
     page=HOME;
     if (argc==2 && !strcmp(argv[1],"lv-refused")) {
-        refuse_lv=1;
+        refuse_lv=cancel_without_lv=1;
         active=disabled=1;
         current_mode=gui_mode=GUIMODE_MENU;
         page=FRAMES;
         handle_key(BGMT_PRESS_SET);
-        assert(page==FRAMES && active && display_available() && !retained_page);
-        assert(current_mode==GUIMODE_MENU && !shooting && frame_hint && lv_attempts==1);
-        assert(!canoroid_handle_key(BGMT_PLAY));
+        assert(page==HOME && open_requested && !shooting && !waiting_jpeg);
         return 0;
     }
     if (argc==2 && !strcmp(argv[1],"raw-capture")) {
