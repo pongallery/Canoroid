@@ -24,7 +24,7 @@ enum { SHOOTMODE_P, SHOOTMODE_AV, SHOOTMODE_TV, SHOOTMODE_M };
 #define BGMT_PRESS_FULLSHUTTER 200
 #define UILOCK_SHUTTER 1
 static int refuse_lock;
-static int icu_uilock = 8;
+static int icu_uilock;
 static void gui_uilock(int mask) {
     assert(mask & 8);
     if (!refuse_lock) icu_uilock=mask;
@@ -54,7 +54,8 @@ static int gui_state, image_review_time=2;
 #define canon_gui_disable_front_buffer() (disabled=1)
 #define canon_gui_enable_front_buffer(x) (disabled=0)
 #define SetGUIRequestMode(mode) (current_mode=(mode))
-#define fake_simple_button(k) (lv=!lv)
+static int refuse_lv, lv_attempts;
+#define fake_simple_button(k) (lv_attempts++, lv=refuse_lv ? 0 : !lv)
 #define BMP_LOCK(x) {x}
 #define COLOR_RED 8
 #define COLOR_GREEN1 6
@@ -246,10 +247,11 @@ static void msleep(int ms)
         qr=1;
         return;
     }
+    if (shooting && ms==40 && !lv && !refuse_lv) icu_uilock=0;
     sim_ms += ms;
     if (++total_ticks == 2500) { fprintf(stderr, "Timeout step %d page %d active %d gui %d/%d shot %d now %u hash %u/%u frame %u\n",step,page,active,current_mode,gui_mode,shooting,sim_ms,screen_signature(front),last_signature,presents); abort(); }
     static unsigned idle_ticks, cover_start;
-    if (step==0 && ms==40 && !active && !opening && !open_requested) {
+    if (step==0 && ms==40 && !shooting && !active && !opening && !open_requested) {
         assert(!disabled && !photo_palette_on);
         assert(canoroid_handle_key(BGMT_PRESS_SET)==1);
         if (++idle_ticks==100) press(BGMT_TRASH);
@@ -296,6 +298,7 @@ static void msleep(int ms)
         return;
     }
     if (shooting && ms==60 && ++shutter_ticks==4) {
+        icu_uilock=8; /* A separate Canon lock exists when the exposure ends. */
         char src[80];
         snprintf(src,sizeof(src),"B:/DCIM/100CANON/IMG_%04d.JPG",card.file_number+1);
         assert(rename("staged.JPG",src)==0);
@@ -430,6 +433,17 @@ int main(int argc,char **argv)
     pic_quality=0x3010000;
     assert(!raw_only());
     page=HOME;
+    if (argc==2 && !strcmp(argv[1],"lv-refused")) {
+        refuse_lv=1;
+        active=disabled=1;
+        current_mode=gui_mode=GUIMODE_MENU;
+        page=FRAMES;
+        handle_key(BGMT_PRESS_SET);
+        assert(page==FRAMES && active && display_available() && !retained_page);
+        assert(current_mode==GUIMODE_MENU && !shooting && frame_hint && lv_attempts==1);
+        assert(!canoroid_handle_key(BGMT_PLAY));
+        return 0;
+    }
     if (argc==2 && !strcmp(argv[1],"raw-capture")) {
         raw_capture=1;
         page=FRAMES;

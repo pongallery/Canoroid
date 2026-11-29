@@ -1299,6 +1299,8 @@ static void show_raw_hint(void)
     frame_hint = "RAW only. MENU: select JPEG or RAW+JPEG";
 }
 
+static int enter_still_menu(void);
+
 static void shoot_with_frame(void)
 {
     frame_hint = NULL;
@@ -1329,19 +1331,42 @@ static void shoot_with_frame(void)
     BMP_LOCK(bmp_fill(COLOR_EMPTY, 0, 0, 720, 480); photo_palette(0);)
     canon_gui_enable_front_buffer(1);
     SetGUIRequestMode(0);
-    for (int i=0; i<50 && CURRENT_GUI_MODE && !ml_shutdown_requested; ++i) msleep(40);
-    if (!lv && !CURRENT_GUI_MODE && !ml_shutdown_requested && !cancel_shot)
-        fake_simple_button(BGMT_LV);
-    for (int i=0; i<75 && !lv && !cancel_shot && !ml_shutdown_requested; ++i) msleep(40);
+    /* Canon can report mode zero before the shooting dialog accepts keys.
+     * Give it the same settling time used by ML's force_liveview(), while
+     * remaining cancellable. Never toggle an already-starting Live View. */
+    unsigned settled = 0;
+    for (int i = 0; i < 100 && !lv && !cancel_shot && !ml_shutdown_requested; i++) {
+        if (!CURRENT_GUI_MODE && !get_halfshutter_pressed())
+            settled++;
+        else
+            settled = 0;
+        /* fake_simple_button drops Canon keys while these locks are set. */
+        if (settled > 25 && !(icu_uilock & (0xffff & ~UILOCK_SHUTTER))) {
+            fake_simple_button(BGMT_LV);
+            break;
+        }
+        msleep(40);
+    }
+    for (int i = 0; i < 100 && !cancel_shot && !ml_shutdown_requested; i++) {
+        if (lv && (!CURRENT_GUI_MODE || liveview_display_idle())) break;
+        msleep(40);
+    }
     if ((!lv || (CURRENT_GUI_MODE && !liveview_display_idle())) && !cancel_shot && !ml_shutdown_requested) {
+        /* FRAMES needs a Canon menu dialog to receive SET and arrow keys.
+         * Retaining the shooting screen here let Canon paint over the menu. */
+        opening = 1;
         shooting = 0;
-        active = 1;
         page = FRAMES;
-        frame_hint = "Live View did not start. Press SET to retry";
+        frame_hint = "Check Canon Live View setting. SET: retry";
         key_read = key_write;
-        retained_page = 1;
-        claim_review_screen();
-        draw(100);
+        if (enter_still_menu()) {
+            canon_gui_disable_front_buffer();
+            bmp_on();
+            active = 1;
+        } else {
+            leave_requested = 1;
+        }
+        opening = 0;
         return;
     }
     /* Arm after the Live View transition. A lingering Quick Review or
