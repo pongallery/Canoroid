@@ -1341,6 +1341,9 @@ static void shoot_with_frame(void)
     unsigned settled_ticks = 0;
     unsigned handoff_started = get_ms_clock();
     int auto_lv_pending = !lv;
+    enum { HINT_IDLE, HINT_WAITING, HINT_VISIBLE } lv_hint = HINT_IDLE;
+    unsigned hint_since = 0;
+    const unsigned hint_duration = 5000;
     unsigned poll = 0;
     int saw_capture = 0;
     while (!cancel_shot && !ml_shutdown_requested) {
@@ -1375,7 +1378,23 @@ static void shoot_with_frame(void)
                 if (settled_ticks >= 18 && !(icu_uilock & (0xffff & ~UILOCK_SHUTTER))) {
                     auto_lv_pending = 0;
                     fake_simple_button(BGMT_LV);
+                    lv_hint = HINT_WAITING;
+                    hint_since = get_ms_clock();
                 }
+            }
+        }
+        if (lv_hint != HINT_IDLE) {
+            unsigned elapsed = (unsigned)get_ms_clock() - hint_since;
+            if (lv || review_now || cancel_shot || ml_shutdown_requested) {
+                if (lv_hint == HINT_VISIBLE) NotifyBoxHide();
+                lv_hint = HINT_IDLE;
+            } else if (lv_hint == HINT_WAITING && elapsed >= 3000 &&
+                       DISPLAY_IS_ON && !CURRENT_GUI_MODE && !get_halfshutter_pressed()) {
+                NotifyBox(hint_duration, "Live View has not started.\nUse the viewfinder to shoot.\nCanon menu: Live View shoot.\nSelect Enable.");
+                hint_since = get_ms_clock();
+                lv_hint = HINT_VISIBLE;
+            } else if (lv_hint == HINT_VISIBLE && elapsed >= hint_duration) {
+                lv_hint = HINT_IDLE;
             }
         }
         if (lv && liveview_display_idle() && lv_dispsize == 1) guide();
@@ -1385,6 +1404,7 @@ static void shoot_with_frame(void)
         }
         msleep(60);
     }
+    if (lv_hint == HINT_VISIBLE) NotifyBoxHide();
     shooting = 0;
     if (cancel_shot || ml_shutdown_requested) {
         if (open_requested) {

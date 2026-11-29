@@ -211,6 +211,14 @@ static int camera_format(char *buf, size_t size, const char *fmt, ...)
     return result;
 }
 #define snprintf camera_format
+static int hint_count, hint_visible;
+static void NotifyBox(int duration, const char *msg) {
+    assert(!lv && refuse_lv && duration==5000 && strlen(msg)<100);
+    assert(strstr(msg,"Live View shoot.") && strstr(msg,"viewfinder"));
+    hint_count++;
+    hint_visible=1;
+}
+static void NotifyBoxHide(void) { hint_visible=0; }
 #include "../../../src/canoroid/camera.c"
 #undef snprintf
 
@@ -309,7 +317,10 @@ static void msleep(int ms)
     if (shooting && ms==60 && ++shutter_ticks==100) {
         if (!restarted && step==8) assert(lv && manual_shoot_control);
         icu_uilock=8; /* A separate Canon lock exists when the exposure ends. */
-        if (!restarted && step==2) assert(refuse_lv && !lv && lv_attempts==1);
+        if (!restarted && step==2) {
+            assert(refuse_lv && !lv && lv_attempts==1 && hint_count==1 && hint_visible);
+            assert(canoroid_handle_key(BGMT_PRESS_FULLSHUTTER)==1);
+        }
         char src[80];
         snprintf(src,sizeof(src),"B:/DCIM/100CANON/IMG_%04d.JPG",card.file_number+1);
         assert(rename("staged.JPG",src)==0);
@@ -362,7 +373,8 @@ static void msleep(int ms)
     switch (step++) {
     case 0: assert(idle_ticks==100 && page==HOME); handle_key(BGMT_PRESS_DOWN); handle_key(BGMT_PRESS_DOWN); press(BGMT_PRESS_SET); break;
     case 1: assert(page==FRAMES && tone==3); refuse_lv=1; press(BGMT_PRESS_SET); break;
-    case 2: assert(has_capture_date && !strcmp(photo_date,"2024:02:29 19:45:16"));
+    case 2: assert(!hint_visible && hint_count==1);
+            assert(has_capture_date && !strcmp(photo_date,"2024:02:29 19:45:16"));
             uint32_t expected_size;
             assert(!FIO_GetFileSize("DCIM/CANOROID/100_0101.JPG",&expected_size) && expected_size==print_bytes);
             assert(!FIO_GetFileSize(source_path,&expected_size) && expected_size==source_bytes);
