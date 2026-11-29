@@ -28,3 +28,13 @@ nav .language { color: var(--mint); text-decoration: underline; }
 .community-project p{max-width:64ch;color:var(--muted)}
 .community-project img{border-radius:.7rem}
 @media(max-width:720px){.community-project{grid-template-columns:1fr}.community-project figure{width:min(100%,25rem)}}
+
+nav .community-link {
+  border-inline-start: 3px solid var(--orange);
+  padding: .25em .7em;
+  background: var(--panel);
+  color: var(--orange);
+  border-radius: .2rem;
+  white-space: nowrap;
+}
+nav .community-link:hover, nav .community-link:focus-visible { text-decoration: underline; }
