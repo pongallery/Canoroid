@@ -18,7 +18,7 @@ $(BUILD_DIR)/cr-jpeg-jdmarker.o $(BUILD_DIR)/cr-jpeg-jcmarker.o $(BUILD_DIR)/cr-
 $(BUILD_DIR)/cr-jpeg-jdmarker.o $(BUILD_DIR)/cr-jpeg-jcmarker.o $(BUILD_DIR)/cr-jpeg-jdmaster.o $(BUILD_DIR)/cr-jpeg-jcparam.o $(BUILD_DIR)/cr-jpeg-jdinput.o $(BUILD_DIR)/cr-jpeg-jcapimin.o $(BUILD_DIR)/cr-jpeg-jdapimin.o $(BUILD_DIR)/cr-jpeg-jcmaster.o $(BUILD_DIR)/cr-jpeg-jdpostct.o $(BUILD_DIR)/cr-jpeg-jdmainct.o $(BUILD_DIR)/cr-jpeg-jdcolor.o: $(TOP_DIR)/src/canoroid/camera.mk
 # Keep the game within the 600D boot reservation using compact code for
 # codec initialization, memory management and arithmetic coding.
-CR_COMPACT_OBJECTS = $(addprefix $(BUILD_DIR)/cr-jpeg-,$(addsuffix .o, jcarith jdarith jmemmgr jcomapi jcinit jdcoefct jccoefct jdapistd jcapistd jcmainct jcprepct))
+CR_COMPACT_OBJECTS = $(addprefix $(BUILD_DIR)/cr-jpeg-,$(addsuffix .o, jcarith jdarith jmemmgr jcomapi jcinit jdcoefct jccoefct jdapistd jcapistd jcmainct jcprepct jchuff))
 $(CR_COMPACT_OBJECTS): CR_JPEG_CFLAGS = -mthumb
 $(CR_COMPACT_OBJECTS): $(TOP_DIR)/src/canoroid/camera.mk
 $(BUILD_DIR)/cr-jpeg-jmemnobs.o: CR_JPEG_CFLAGS = -Dmalloc=cr_jpeg_alloc -Dfree=cr_jpeg_free

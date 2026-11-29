@@ -348,16 +348,17 @@ static void disc(int color, int cx, int cy, int radius)
 }
 
 #define ICON_RGB(r,g,b) (80 + 28*(((r)*5+127)/255) + 4*(((g)*6+127)/255) + (((b)*3+127)/255))
-static void camera_icon(int x, int y, int size)
+static void draw_camera_icon(int x, int y, int size, int canon_colors)
 {
     const int dark=COLOR_ALMOST_BLACK, glass=COLOR_GRAY(56);
     static const int stripe[] = {ICON_RGB(232,64,42),ICON_RGB(242,140,40),
         ICON_RGB(246,201,69),ICON_RGB(61,176,107),ICON_RGB(45,127,214)};
+    static const int canon_stripe[] = {COLOR_RED,COLOR_ORANGE,COLOR_YELLOW,COLOR_GREEN1,COLOR_CYAN};
 #define S(n) ((n)*size/160)
     rounded(dark,x,y,size,S(124));
-    rounded(ICON_RGB(242,232,207),x+S(3),y+S(3),S(154),S(91));
+    rounded(canon_colors ? COLOR_ALMOST_WHITE : ICON_RGB(242,232,207),x+S(3),y+S(3),S(154),S(91));
     for (int i=0;i<5;++i)
-        bmp_fill(stripe[i],x+S(66+6*i),y+S(3),S(72+6*i)-S(66+6*i),S(91));
+        bmp_fill(canon_colors ? canon_stripe[i] : stripe[i],x+S(66+6*i),y+S(3),S(72+6*i)-S(66+6*i),S(91));
     rounded(dark,x+S(13),y+S(14),S(24),S(24));
     rounded(dark,x+S(117),y+S(11),S(35),S(32));
     rounded(glass,x+S(120),y+S(14),S(29),S(26));
@@ -367,13 +368,53 @@ static void camera_icon(int x, int y, int size)
     disc(dark,x+S(80),y+S(49),S(23));
     disc(glass,x+S(80),y+S(49),S(16));
     disc(dark,x+S(80),y+S(49),S(9));
-    disc(UI_TEXT,x+S(70),y+S(39),S(4));
+    disc(canon_colors ? COLOR_WHITE : UI_TEXT,x+S(70),y+S(39),S(4));
     disc(dark,x+S(26),y+S(80),S(16));
-    disc(stripe[0],x+S(26),y+S(80),S(12));
-    disc(ICON_RGB(255,138,112),x+S(22),y+S(76),S(4));
+    disc(canon_colors ? COLOR_RED : stripe[0],x+S(26),y+S(80),S(12));
+    disc(canon_colors ? COLOR_ORANGE : ICON_RGB(255,138,112),x+S(22),y+S(76),S(4));
     bmp_fill(COLOR_GRAY(30),x+S(33),y+S(103),S(94),S(4));
     bmp_fill(COLOR_GRAY(30),x+S(33),y+S(114),S(94),S(4));
 #undef S
+}
+
+static void camera_icon(int x, int y, int size)
+{
+    draw_camera_icon(x,y,size,0);
+}
+
+/* Match midnight blue in Canon's active palette without recoloring its screen. */
+static int hint_background(void)
+{
+    int best = COLOR_ALMOST_BLACK, distance = 0x7fffffff;
+    for (int i = 1; i < 256; ++i) {
+        uint32_t entry = LCD_Palette[3*i+2];
+        if ((entry >> 24) != 3) continue;
+        int y = (int)((entry >> 16) & 255) - 16;
+        int u = (int)(int8_t)(entry >> 8) - 9;
+        int v = (int)(int8_t)entry + 4;
+        int d = y*y + u*u + v*v;
+        if (d < distance) { best = i; distance = d; }
+    }
+    return best;
+}
+
+static void live_view_hint(unsigned blocks)
+{
+    int bg = hint_background();
+    BMP_LOCK(
+        rounded(COLOR_LIGHT_BLUE,60,88,600,304);
+        rounded(bg,62,90,596,300);
+        draw_camera_icon(90,104,84,1);
+        bmp_fill(COLOR_ORANGE,194,118,5,34);
+        bmp_printf(FONT(FONT_LARGE,COLOR_WHITE,bg),212,118,"CANOROID");
+        bmp_fill(COLOR_LIGHT_BLUE,86,179,548,2);
+        bmp_printf(FONT(FONT_MED_LARGE,COLOR_YELLOW,bg),88,193,"Live View hasn't started");
+        bmp_printf(FONT(FONT_LARGE,COLOR_WHITE,bg),88,231,"Shoot with the viewfinder");
+        bmp_printf(FONT(FONT_MED,COLOR_WHITE,bg),88,284,"For Live View, open the Canon menu");
+        bmp_printf(FONT(FONT_MED_LARGE,COLOR_CYAN,bg),88,317,"Live View shoot. > Enable");
+        for (unsigned i = 0; i < 5; i++)
+            bmp_fill(i < blocks ? COLOR_CYAN : COLOR_GRAY(30),250+i*45,365,40,6);
+    )
 }
 
 static void print_paper(unsigned progress)
@@ -1344,6 +1385,7 @@ static void shoot_with_frame(void)
     enum { HINT_IDLE, HINT_WAITING, HINT_VISIBLE } lv_hint = HINT_IDLE;
     unsigned hint_since = 0;
     const unsigned hint_duration = 5000;
+    unsigned hint_blocks = 0;
     unsigned poll = 0;
     int saw_capture = 0;
     while (!cancel_shot && !ml_shutdown_requested) {
@@ -1386,15 +1428,25 @@ static void shoot_with_frame(void)
         if (lv_hint != HINT_IDLE) {
             unsigned elapsed = (unsigned)get_ms_clock() - hint_since;
             if (lv || review_now || cancel_shot || ml_shutdown_requested) {
-                if (lv_hint == HINT_VISIBLE) NotifyBoxHide();
+                if (lv_hint == HINT_VISIBLE && !ml_shutdown_requested) redraw();
                 lv_hint = HINT_IDLE;
             } else if (lv_hint == HINT_WAITING && elapsed >= 3000 &&
                        DISPLAY_IS_ON && !CURRENT_GUI_MODE && !get_halfshutter_pressed()) {
-                NotifyBox(hint_duration, "Live View has not started.\nUse the viewfinder to shoot.\nCanon menu: Live View shoot.\nSelect Enable.");
                 hint_since = get_ms_clock();
                 lv_hint = HINT_VISIBLE;
-            } else if (lv_hint == HINT_VISIBLE && elapsed >= hint_duration) {
-                lv_hint = HINT_IDLE;
+                hint_blocks = 5;
+                live_view_hint(hint_blocks);
+            } else if (lv_hint == HINT_VISIBLE) {
+                if (elapsed >= hint_duration || !DISPLAY_IS_ON || CURRENT_GUI_MODE) {
+                    redraw();
+                    lv_hint = HINT_IDLE;
+                } else {
+                    unsigned blocks = 5 - elapsed / 1000;
+                    if (blocks != hint_blocks || bmp_getpixel(360,88) != COLOR_LIGHT_BLUE) {
+                        hint_blocks = blocks;
+                        live_view_hint(blocks);
+                    }
+                }
             }
         }
         if (lv && liveview_display_idle() && lv_dispsize == 1) guide();
@@ -1404,7 +1456,7 @@ static void shoot_with_frame(void)
         }
         msleep(60);
     }
-    if (lv_hint == HINT_VISIBLE) NotifyBoxHide();
+    if (lv_hint == HINT_VISIBLE && !ml_shutdown_requested) redraw();
     shooting = 0;
     if (cancel_shot || ml_shutdown_requested) {
         if (open_requested) {

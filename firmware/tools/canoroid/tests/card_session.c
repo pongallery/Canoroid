@@ -63,8 +63,20 @@ static struct {int iso, iso_auto;} lens_info = {400,0};
 static int battery_level_bars=2;
 static int testing_guide;
 static unsigned char guide_pixels[480][720];
+enum {FONT_SMALL, FONT_MED, FONT_LARGE, FONT_MED_LARGE, COLOR_CYAN, COLOR_ALMOST_WHITE, COLOR_YELLOW};
+#define COLOR_LIGHT_BLUE 9
+static int hint_count, hint_visible, hint_steps, hint_ink;
 static void record_fill(int color, int x, int y, int w, int h) {
     assert(x>=0 && y>=0 && w>=0 && h>=0 && x+w<=720 && y+h<=480);
+    if (x==66 && y==88 && color==COLOR_LIGHT_BLUE) {
+        if (!hint_visible) hint_count++;
+        hint_visible=1;
+        hint_ink=0;
+    }
+    if (y==365 && w==40 && h==6) {
+        if (color==COLOR_CYAN) hint_ink++;
+        if (x==430) hint_steps |= 1 << hint_ink;
+    }
     if (testing_guide)
         for (int row=y; row<y+h; ++row)
             memset(guide_pixels[row]+x,color,w);
@@ -105,7 +117,7 @@ static void EngDrvOut(unsigned reg, uint32_t entry) { assert(reg<512); registers
 #define BMPPITCH 720
 #define bmp_vram_idle() back
 static uint8_t *bmp_vram_real(void) {return front;}
-#define bmp_getpixel(x,y) front[(y)*720+(x)]
+#define bmp_getpixel(x,y) (((x)==360 && (y)==88 && hint_visible) ? COLOR_LIGHT_BLUE : front[(y)*720+(x)])
 #define get_ms_clock() sim_ms
 static void bmp_idle_copy(int direction, int full) {
     assert(!drawing_back && direction==1 && !full);
@@ -120,10 +132,9 @@ static void bmp_putpixel_fast(uint8_t *vram, int x, int y, uint8_t color) {
     preview_pixels++;
 }
 #define bmp_on() ((void)0)
-#define redraw() ((void)0)
+#define redraw() ((void)(hint_visible=0))
 #define get_yuv422_vram() ((void)0)
 #define TASK_CREATE(...)
-enum {FONT_SMALL, FONT_MED, FONT_LARGE, FONT_MED_LARGE, COLOR_CYAN, COLOR_ALMOST_WHITE, COLOR_YELLOW};
 #define COLOR_GRAY(n) (38+(n)*41/100)
 #define FONT(...) 0
 #define MIN(a,b) ((a)<(b)?(a):(b))
@@ -211,14 +222,6 @@ static int camera_format(char *buf, size_t size, const char *fmt, ...)
     return result;
 }
 #define snprintf camera_format
-static int hint_count, hint_visible;
-static void NotifyBox(int duration, const char *msg) {
-    assert(!lv && refuse_lv && duration==5000 && strlen(msg)<100);
-    assert(strstr(msg,"Live View shoot.") && strstr(msg,"viewfinder"));
-    hint_count++;
-    hint_visible=1;
-}
-static void NotifyBoxHide(void) { hint_visible=0; }
 #include "../../../src/canoroid/camera.c"
 #undef snprintf
 
@@ -249,8 +252,8 @@ static void msleep(int ms)
         assert(!canoroid_handle_key(BGMT_PRESS_HALFSHUTTER));
     }
     if (page==RESULT && ms==40) assert(icu_uilock==8);
-    if (cancel_without_lv && shooting && ms==60 && sim_ms>5200) {
-        assert(!lv && lv_attempts==1);
+    if (cancel_without_lv && shooting && ms==60 && sim_ms>11000) {
+        assert(!lv && lv_attempts==1 && !hint_visible && hint_count==1 && hint_steps==62);
         assert(!canoroid_handle_key(BGMT_TRASH));
         return;
     }
@@ -314,7 +317,7 @@ static void msleep(int ms)
         assert(canoroid_handle_key(BGMT_LV)==1);
         lv=1; /* The camera responds to its physical Live View key. */
     }
-    if (shooting && ms==60 && ++shutter_ticks==100) {
+    if (!cancel_without_lv && shooting && ms==60 && ++shutter_ticks==100) {
         if (!restarted && step==8) assert(lv && manual_shoot_control);
         icu_uilock=8; /* A separate Canon lock exists when the exposure ends. */
         if (!restarted && step==2) {
